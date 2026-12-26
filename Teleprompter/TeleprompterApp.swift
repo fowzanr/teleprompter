@@ -23,6 +23,8 @@ struct RootView: View {
         ZStack {
             Theme.ink.ignoresSafeArea()
             switch model.screen {
+            case .scripts:
+                ScriptsView()
             case .setup:
                 SetupView()
             case .record:

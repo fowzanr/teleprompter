@@ -55,7 +55,7 @@ struct ReviewView: View {
             .overlay(alignment: .top) {
                 HStack {
                     RoundIconButton(label: "Close", symbol: "xmark", background: Theme.ink.opacity(0.82)) {
-                        model.screen = .setup
+                        model.closeReview()
                     }
                     Spacer()
                     Text("Review")
@@ -126,8 +126,10 @@ struct ReviewView: View {
             }
             HStack(spacing: 10) {
                 WideButton(title: "Retake", background: Theme.raised, foreground: Theme.paper) {
-                    model.screen = .record
+                    model.retake(take)
                 }
+                .disabled(!model.canRetake(take))
+                .opacity(model.canRetake(take) ? 1 : 0.4)
                 WideButton(title: saveTitle) { save(take) }
                     .disabled(saveState == .saving || saveState == .saved)
             }

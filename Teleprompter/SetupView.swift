@@ -1,19 +1,15 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SetupView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isImporting = false
-    @State private var importFailed = false
     @FocusState private var isEditing: Bool
 
-    private var wordCount: Int { ScriptText(model.script.body).words.filter { $0.text.contains(where: \.isLetter) || $0.text.contains(where: \.isNumber) }.count }
+    private var wordCount: Int { model.script.wordCount }
 
     private var summary: String {
         let pace = model.settings.wordsPerMinute
-        let seconds = Int((Double(wordCount) / pace * 60).rounded(.up))
-        let length = seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
-        return "\(wordCount) words · about \(length) at \(Int(pace.rounded())) words a minute"
+        return "\(model.script.summary(wordsPerMinute: pace)) at \(Int(pace.rounded())) words a minute"
     }
 
     var body: some View {
@@ -22,23 +18,14 @@ struct SetupView: View {
             if !isEditing { controls }
         }
         .animation(.snappy, value: isEditing)
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.plainText], onCompletion: importScript)
-        .alert("That file couldn't be opened", isPresented: $importFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Choose a plain text (.txt) file.")
-        }
+        .scriptImporter(isPresented: $isImporting)
     }
 
     private var scriptPage: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                if !model.takes.isEmpty {
-                    RoundIconButton(label: "Your takes", symbol: "film", background: Theme.ink, foreground: Theme.amber) {
-                        model.screen = .review
-                    }
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
+                RoundIconButton(label: "Back to scripts", symbol: "chevron.left", background: Theme.ink, foreground: Theme.amber) {
+                    model.showScripts()
                 }
                 Spacer()
                 Text("Script").font(.system(size: 15, weight: .semibold))
@@ -70,6 +57,16 @@ struct SetupView: View {
                 .padding(.horizontal, -5) // lines the text up with the title
                 .focused($isEditing)
                 .accessibilityLabel("Script text")
+                .overlay(alignment: .topLeading) {
+                    if model.script.body.isEmpty {
+                        Text("Write or paste your script")
+                            .font(Theme.display(28))
+                            .foregroundStyle(Theme.amberText.opacity(0.7))
+                            .padding(.top, 8)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
         }
         .foregroundStyle(Theme.ink)
         .tint(Theme.ink)
@@ -96,17 +93,6 @@ struct SetupView: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 12)
-    }
-
-    private func importScript(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
-        let hasAccess = url.startAccessingSecurityScopedResource()
-        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            importFailed = true
-            return
-        }
-        model.script = ScriptDocument(title: url.deletingPathExtension().lastPathComponent, body: text)
     }
 }
 
