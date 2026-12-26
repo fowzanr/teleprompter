@@ -40,7 +40,7 @@ struct RecordView: View {
                 .presentationBackground(Theme.ink)
         }
         .confirmationDialog("Discard this take?", isPresented: $confirmsClose, titleVisibility: .visible) {
-            Button("Discard take", role: .destructive) { model.screen = .setup }
+            Button("Discard take", role: .destructive) { model.cancelRecording() }
             Button("Keep recording", role: .cancel) {}
         }
     }
@@ -74,7 +74,7 @@ struct RecordView: View {
     private var topBar: some View {
         HStack {
             RoundIconButton(label: "Close", symbol: "xmark") {
-                if session.phase == .recording { confirmsClose = true } else { model.screen = .setup }
+                if session.phase == .recording { confirmsClose = true } else { model.cancelRecording() }
             }
             Spacer()
             if session.phase == .recording || session.phase == .saving {
@@ -124,6 +124,17 @@ struct RecordView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .recording:
             VStack(spacing: 0) {
+                if let leadIn = model.lineFix?.leadIn {
+                    Text("After “\(leadIn)”")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(2)
+                        .truncationMode(.head)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 40)
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 14)
+                }
                 if session.usesVoice && session.follow == .lost {
                     LostPanel(session: session)
                 } else {
@@ -222,12 +233,15 @@ struct RecordView: View {
         Task {
             defer { UIApplication.shared.endBackgroundTask(extraTime) }
             guard session.phase == .recording else { return }
-            if let video = await session.finish() {
-                model.addTake(url: video.url, duration: video.duration)
+            let video = await session.finish()
+            if let video, model.lineFix != nil {
+                await model.finishFix(with: video.url, wasInterrupted: session.wasInterrupted)
+            } else if let video {
+                model.addTake(url: video.url, duration: video.duration, lines: session.spokenLines)
                 model.takeWasInterrupted = session.wasInterrupted
                 model.screen = .review
             } else {
-                model.screen = .setup
+                model.cancelRecording()
             }
         }
     }

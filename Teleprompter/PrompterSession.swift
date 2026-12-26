@@ -40,6 +40,10 @@ final class PrompterSession: ObservableObject {
     private let matcher: ScriptMatcher
     private let speech = SpeechFollower()
     private var autoProgress = 0.0
+    /// When the first word of each sentence was heard, in seconds from the start of the recording.
+    private var spoken: [(sentence: Int, start: Double)] = []
+    /// Auto-scroll says nothing about when a line was really spoken.
+    private var followedVoiceThroughout = true
     private var lastMatch = Date()
     private var lastHeard: [String] = []
     private var unmatchedWords = 0
@@ -56,6 +60,28 @@ final class PrompterSession: ObservableObject {
     }
 
     var currentLine: Int { script.lineIndex(forWord: position) }
+
+    /// The sentences in the order they were spoken, for fixing one later. Nil if the times can't be trusted.
+    var spokenLines: [SpokenLine]? {
+        guard followedVoiceThroughout, !script.sentences.isEmpty else { return nil }
+        var kept: [(sentence: Int, start: Double)] = []
+        for (index, item) in spoken.enumerated() {
+            let end = index + 1 < spoken.count ? spoken[index + 1].start : .infinity
+            // Passing over a line for a moment isn't reading it.
+            if end - item.start < 0.5 || kept.last?.sentence == item.sentence { continue }
+            kept.append(item)
+        }
+        return kept.enumerated().map { index, item in
+            SpokenLine(text: script.text(ofSentence: item.sentence), start: index == 0 ? 0 : item.start)
+        }
+    }
+
+    /// Goes by the last word heard, not the next one. A sentence can come up on screen long before it is spoken.
+    private func noteSentence() {
+        guard !script.sentences.isEmpty else { return }
+        let sentence = script.sentenceIndex(forWord: max(position - 1, 0))
+        if spoken.last?.sentence != sentence { spoken.append((sentence, Date().timeIntervalSince(recordingStart))) }
+    }
 
     // MARK: Start and stop
 
@@ -103,7 +129,8 @@ final class PrompterSession: ObservableObject {
         recordingStart = Date()
         lastMatch = Date()
         phase = .recording
-        if usesVoice { speech.start() }
+        noteSentence()
+        if usesVoice { speech.start() } else { followedVoiceThroughout = false }
         runClock()
     }
 
@@ -152,6 +179,7 @@ final class PrompterSession: ObservableObject {
             if phase == .recording { speech.start() }
         } else {
             speech.stop()
+            followedVoiceThroughout = false
             autoProgress = Double(position)
             follow = .listening
         }
@@ -174,6 +202,7 @@ final class PrompterSession: ObservableObject {
         lastHeard = words
         if let next = matcher.nextWord(after: words, from: position) {
             move(to: next)
+            noteSentence()
         }
     }
 

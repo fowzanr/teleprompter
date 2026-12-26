@@ -28,7 +28,7 @@ struct RootView: View {
             case .setup:
                 SetupView()
             case .record:
-                RecordView(script: ScriptText(model.script.body), settings: model.settings)
+                RecordView(script: ScriptText(model.lineFix?.text ?? model.script.body), settings: model.settings)
             case .review:
                 ReviewView()
             }

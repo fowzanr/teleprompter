@@ -11,12 +11,21 @@ struct ScriptText {
 
     let words: [Word]
     let lines: [Range<Int>]
+    /// Which lines make up each sentence.
+    let sentences: [Range<Int>]
 
     static let maxWordsPerLine = 10
 
     init(_ body: String) {
         var words: [Word] = []
         var lines: [Range<Int>] = []
+        var sentences: [Range<Int>] = []
+
+        func endSentence(from start: Int) {
+            let firstLine = lines.count
+            Self.appendLines(start..<words.count, to: &lines)
+            if lines.count > firstLine { sentences.append(firstLine..<lines.count) }
+        }
 
         for paragraph in body.components(separatedBy: .newlines) {
             var start = words.count
@@ -29,19 +38,29 @@ struct ScriptText {
 
                 let ending = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’)]"))
                 if let last = ending.last, ".!?".contains(last) {
-                    Self.appendLines(start..<words.count, to: &lines)
+                    endSentence(from: start)
                     start = words.count
                 }
             }
-            Self.appendLines(start..<words.count, to: &lines)
+            endSentence(from: start)
         }
 
         self.words = words
         self.lines = lines
+        self.sentences = sentences
     }
 
     func lineIndex(forWord index: Int) -> Int {
         lines.firstIndex { $0.contains(index) } ?? max(lines.count - 1, 0)
+    }
+
+    func sentenceIndex(forWord index: Int) -> Int {
+        let line = lineIndex(forWord: index)
+        return sentences.firstIndex { $0.contains(line) } ?? 0
+    }
+
+    func text(ofSentence index: Int) -> String {
+        sentences[index].map(text(ofLine:)).joined(separator: " ")
     }
 
     func text(ofLine index: Int) -> String {

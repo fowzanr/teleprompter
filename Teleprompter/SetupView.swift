@@ -85,7 +85,7 @@ struct SetupView: View {
         VStack(spacing: 16) {
             PrompterControls(settings: $model.settings, showsCountdown: true)
             WideButton(title: "Start recording", showsRecordDot: true) {
-                model.screen = .record
+                model.startRecording()
             }
             .disabled(wordCount == 0)
             .opacity(wordCount == 0 ? 0.4 : 1)

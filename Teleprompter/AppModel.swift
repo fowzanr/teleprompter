@@ -54,12 +54,30 @@ struct Take: Codable, Identifiable, Equatable {
     let scriptTitle: String
     /// The script it was recorded from. That script may have been deleted since.
     var scriptID: UUID?
+    /// What was said when. Missing if the take can't be fixed line by line.
+    var lines: [SpokenLine]?
+    /// The number of the take this one was made from, if a line was fixed.
+    var fixedFrom: Int?
+
+    var caption: String {
+        fixedFrom.map { "Take \($0) with a line fixed" } ?? scriptTitle
+    }
 
     var url: URL { Take.folder.appendingPathComponent(fileName) }
 
     static var folder: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
+}
+
+/// One line of a take that is being recorded again.
+struct LineFix {
+    let take: Take
+    let index: Int
+
+    var text: String { take.lines?[index].text ?? "" }
+    /// What was said just before, so the new line can carry on from it.
+    var leadIn: String? { index > 0 ? take.lines?[index - 1].text : nil }
 }
 
 func timeLabel(_ seconds: Double, padded: Bool = false) -> String {
@@ -82,6 +100,9 @@ final class AppModel: ObservableObject {
     @Published var selectedTakeID: UUID?
     /// Shows a short explanation on the review screen.
     @Published var takeWasInterrupted = false
+    /// Set while a single line is being recorded again.
+    @Published private(set) var lineFix: LineFix?
+    @Published var fixProblem: String?
 
     init() {
         settings = Self.load("settings") ?? PrompterSettings()
@@ -171,6 +192,7 @@ final class AppModel: ObservableObject {
     /// Records again with the script this take came from.
     func retake(_ take: Take) {
         guard canRetake(take) else { return }
+        lineFix = nil
         currentScriptID = take.scriptID
         screen = .record
     }
@@ -179,14 +201,64 @@ final class AppModel: ObservableObject {
         takes.first { $0.id == selectedTakeID } ?? takes.last
     }
 
-    func addTake(url: URL, duration: Double) {
+    func startRecording() {
+        lineFix = nil
+        screen = .record
+    }
+
+    /// Leaves the recording screen without a take.
+    func cancelRecording() {
+        screen = lineFix == nil ? .setup : .review
+        lineFix = nil
+    }
+
+    func fixLine(_ index: Int, of take: Take) {
+        lineFix = LineFix(take: take, index: index)
+        screen = .record
+    }
+
+    /// Puts the new recording of the line into a copy of the take. The clip itself isn't kept.
+    func finishFix(with clip: URL, wasInterrupted: Bool) async {
+        guard let fix = lineFix, let lines = fix.take.lines else { return cancelRecording() }
+        defer {
+            try? FileManager.default.removeItem(at: clip)
+            cancelRecording()
+        }
+        guard !wasInterrupted else {
+            fixProblem = "Recording was interrupted. Your original take is unchanged."
+            return
+        }
+        let output = Take.folder.appendingPathComponent("take-\(UUID().uuidString).mov")
+        do {
+            let result = try await LineFixer.fix(line: fix.index, of: lines, in: fix.take.url, with: clip, to: output)
+            let take = Take(
+                id: UUID(),
+                number: nextTakeNumber,
+                fileName: output.lastPathComponent,
+                duration: result.duration,
+                scriptTitle: fix.take.scriptTitle,
+                scriptID: fix.take.scriptID,
+                lines: result.lines,
+                fixedFrom: fix.take.number
+            )
+            takes.append(take)
+            selectedTakeID = take.id
+        } catch {
+            fixProblem = "The new line couldn’t be added. Your original take is unchanged, so you can try again."
+        }
+    }
+
+    private var nextTakeNumber: Int { (takes.map(\.number).max() ?? 0) + 1 }
+
+    func addTake(url: URL, duration: Double, lines: [SpokenLine]?) {
         let take = Take(
             id: UUID(),
-            number: (takes.map(\.number).max() ?? 0) + 1,
+            number: nextTakeNumber,
             fileName: url.lastPathComponent,
             duration: duration,
             scriptTitle: script.displayTitle,
-            scriptID: script.id
+            scriptID: script.id,
+            lines: lines
         )
         takes.append(take)
         selectedTakeID = take.id

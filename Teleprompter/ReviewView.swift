@@ -7,6 +7,7 @@ struct ReviewView: View {
     @StateObject private var playback = Playback()
     @State private var saveState: SaveState = .idle
     @State private var confirmsDelete = false
+    @State private var picksLine = false
 
     private enum SaveState: Equatable { case idle, saving, saved, failed }
 
@@ -27,6 +28,15 @@ struct ReviewView: View {
             } message: {
                 Text("Allow Teleprompter to add to Photos in Settings, then try again. Your take is still here.")
             }
+            .alert("The line wasn’t fixed", isPresented: fixFailed, presenting: model.fixProblem) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { Text($0) }
+            .sheet(isPresented: $picksLine) {
+                FixLineSheet(take: take, playedTo: playback.time) { index in
+                    picksLine = false
+                    model.fixLine(index, of: take)
+                }
+            }
             .alert("Recording was interrupted", isPresented: $model.takeWasInterrupted) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -40,6 +50,10 @@ struct ReviewView: View {
 
     private var saveFailed: Binding<Bool> {
         Binding(get: { saveState == .failed }, set: { if !$0 { saveState = .idle } })
+    }
+
+    private var fixFailed: Binding<Bool> {
+        Binding(get: { model.fixProblem != nil }, set: { if !$0 { model.fixProblem = nil } })
     }
 
     private func video(_ take: Take) -> some View {
@@ -80,7 +94,7 @@ struct ReviewView: View {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Take \(take.number)").font(Theme.display(48, bold: true))
-                    Text("\(timeLabel(take.duration)) · \(take.scriptTitle)")
+                    Text("\(timeLabel(take.duration)) · \(take.caption)")
                         .font(.system(size: 15))
                         .foregroundStyle(Theme.next)
                         .lineLimit(1)
@@ -107,7 +121,21 @@ struct ReviewView: View {
 
     private func details(_ take: Take) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Takes").font(.system(size: 15, weight: .semibold))
+            HStack {
+                Text("Takes").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button {
+                    playback.pause()
+                    picksLine = true
+                } label: {
+                    Label("Fix a line", systemImage: "scissors")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.amber)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            .padding(.vertical, -12) // a full-size tap target without pushing the thumbnails down
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 14) {
