@@ -3,6 +3,7 @@ import SwiftUI
 struct RecordView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: PrompterSession
     @State private var showsSettings = false
     @State private var confirmsClose = false
@@ -26,6 +27,11 @@ struct RecordView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             session.close()
         }
+        .onChange(of: scenePhase) {
+            // Only a real exit counts. Control Center and notifications make the app inactive, not background.
+            if scenePhase == .background, session.phase != .preparing { session.interrupt() }
+        }
+        .onChange(of: session.wasInterrupted) { finishTake() }
         .onChange(of: model.settings.speed) { session.wordsPerMinute = model.settings.wordsPerMinute }
         .sheet(isPresented: $showsSettings) {
             PrompterControls(settings: $model.settings, showsCountdown: false)
@@ -197,16 +203,7 @@ struct RecordView: View {
     }
 
     private var stopButton: some View {
-        Button {
-            Task {
-                if let video = await session.finish() {
-                    model.addTake(url: video.url, duration: video.duration)
-                    model.screen = .review
-                } else {
-                    model.screen = .setup
-                }
-            }
-        } label: {
+        Button(action: finishTake) {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Theme.red)
                 .frame(width: 32, height: 32)
@@ -215,6 +212,24 @@ struct RecordView: View {
                 .overlay(Circle().strokeBorder(Theme.paper, lineWidth: 5))
         }
         .accessibilityLabel("Stop recording")
+    }
+
+    /// Used by the stop button and by interruptions, whichever comes first.
+    private func finishTake() {
+        guard session.phase == .recording else { return }
+        // Asks iOS for time to finish the file if the app has just left the screen.
+        let extraTime = UIApplication.shared.beginBackgroundTask()
+        Task {
+            defer { UIApplication.shared.endBackgroundTask(extraTime) }
+            guard session.phase == .recording else { return }
+            if let video = await session.finish() {
+                model.addTake(url: video.url, duration: video.duration)
+                model.takeWasInterrupted = session.wasInterrupted
+                model.screen = .review
+            } else {
+                model.screen = .setup
+            }
+        }
     }
 
     private var scrollMode: some View {

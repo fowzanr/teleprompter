@@ -27,6 +27,11 @@ struct ReviewView: View {
             } message: {
                 Text("Allow Teleprompter to add to Photos in Settings, then try again. Your take is still here.")
             }
+            .alert("Recording was interrupted", isPresented: $model.takeWasInterrupted) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your take was kept up to that point.")
+            }
             .confirmationDialog("Delete take \(take.number)?", isPresented: $confirmsDelete, titleVisibility: .visible) {
                 Button("Delete take", role: .destructive) { model.deleteTake(take) }
             }

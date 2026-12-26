@@ -18,6 +18,9 @@ final class CameraRecorder: NSObject {
     let session = AVCaptureSession()
     /// Set before start(). Called on the camera's queue.
     var onAudio: ((CMSampleBuffer) -> Void)?
+    /// Set before start(). Called on the main thread when iOS takes the camera or microphone
+    /// away, for example for a phone call or when the app leaves the screen.
+    var onInterrupted: (() -> Void)?
 
     private let queue = DispatchQueue(label: "teleprompter.camera")
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -32,6 +35,23 @@ final class CameraRecorder: NSObject {
     private var audioWriter: AVAssetWriterInput?
     private var firstFrame = CMTime.zero
     private var lastFrame = CMTime.zero
+    private var observers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: session, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                // A passing error that leaves the camera running shouldn't end the take.
+                if name == AVCaptureSession.runtimeErrorNotification, self.session.isRunning { return }
+                self.onInterrupted?()
+            })
+        }
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     func start() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -67,21 +87,40 @@ final class CameraRecorder: NSObject {
         await withCheckedContinuation { continuation in
             queue.async {
                 self.isRecording = false
-                guard let writer = self.writer, let url = self.fileURL, writer.status == .writing else {
+                guard let writer = self.writer, let url = self.fileURL else {
                     self.discard()
                     continuation.resume(returning: nil)
                     return
                 }
                 let duration = CMTimeGetSeconds(CMTimeSubtract(self.lastFrame, self.firstFrame))
+                guard writer.status == .writing else {
+                    self.resetWriter()
+                    Task { continuation.resume(returning: await Self.salvage(url)) }
+                    return
+                }
                 self.videoWriter?.markAsFinished()
                 self.audioWriter?.markAsFinished()
                 writer.finishWriting {
                     let succeeded = writer.status == .completed
                     self.queue.async { self.resetWriter() }
-                    continuation.resume(returning: succeeded ? (url: url, duration: duration) : nil)
+                    if succeeded {
+                        continuation.resume(returning: (url: url, duration: duration))
+                    } else {
+                        Task { continuation.resume(returning: await Self.salvage(url)) }
+                    }
                 }
             }
         }
+    }
+
+    /// The file is written in one-second pieces, so it can still be played when iOS cuts it short.
+    private static func salvage(_ url: URL) async -> (url: URL, duration: Double)? {
+        let asset = AVURLAsset(url: url)
+        if let (playable, length) = try? await asset.load(.isPlayable, .duration), playable, length.seconds > 0 {
+            return (url: url, duration: length.seconds)
+        }
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
     func flip() {
@@ -143,6 +182,7 @@ final class CameraRecorder: NSObject {
             isRecording = false
             return
         }
+        writer.movieFragmentInterval = CMTime(value: 1, timescale: 1) // see salvage()
 
         var videoSettings = videoOutput.recommendedVideoSettingsForAssetWriter(writingTo: .mov)
             ?? [AVVideoCodecKey: AVVideoCodecType.h264]

@@ -24,6 +24,8 @@ final class PrompterSession: ObservableObject {
     @Published private(set) var voiceAvailable = true
     @Published private(set) var lostChoices: [Int] = []
     @Published private(set) var bestLine: Int?
+    /// True once iOS has cut a running recording short. The take should be finished and kept.
+    @Published private(set) var wasInterrupted = false
     var wordsPerMinute: Double
 
     let script: ScriptText
@@ -76,6 +78,9 @@ final class PrompterSession: ObservableObject {
             MainActor.assumeIsolated { self?.voiceBecameUnavailable() }
         }
         camera.onAudio = { [speech] buffer in speech.append(buffer) }
+        camera.onInterrupted = { [weak self] in
+            MainActor.assumeIsolated { self?.interrupt() }
+        }
 
         do {
             try await camera.start()
@@ -83,6 +88,7 @@ final class PrompterSession: ObservableObject {
             phase = .failed(error.localizedDescription)
             return
         }
+        guard !isClosed else { return }
 
         if countdown {
             for number in [3, 2, 1] {
@@ -107,6 +113,19 @@ final class PrompterSession: ObservableObject {
         clock?.cancel()
         speech.stop()
         return await camera.stopRecording()
+    }
+
+    /// A phone call, another app using the microphone, or leaving the app.
+    func interrupt() {
+        switch phase {
+        case .recording:
+            wasInterrupted = true
+        case .preparing, .countdown:
+            close()
+            phase = .failed("Something else needed the camera or microphone, so recording didn't start. Close this and try again.")
+        case .saving, .failed:
+            break
+        }
     }
 
     /// Stops everything. An unfinished recording is thrown away.

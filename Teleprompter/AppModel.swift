@@ -56,6 +56,8 @@ final class AppModel: ObservableObject {
     @Published var settings: PrompterSettings { didSet { save(settings, key: "settings") } }
     @Published private(set) var takes: [Take] { didSet { save(takes, key: "takes") } }
     @Published var selectedTakeID: UUID?
+    /// Shows a short explanation on the review screen.
+    @Published var takeWasInterrupted = false
 
     init() {
         script = Self.load("script") ?? .sample
